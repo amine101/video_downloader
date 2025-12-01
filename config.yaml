@@ -1,0 +1,105 @@
+paths:
+  download_root: 
+  ask_download_root_on_start: false
+  root_metadata_filename: _root_metadata.json
+  profile_metadata_filename: _metadata.json
+
+auth:
+  cookie_dir: 
+  validity_days: 30
+  sites:
+    tiktok:
+      name: "TikTok"
+      login_url: "https://www.tiktok.com/login"
+      domains: [".tiktok.com"]
+    youtube:
+      name: "YouTube"
+      login_url: "https://accounts.google.com/ServiceLogin?service=youtube"
+      domains: [".youtube.com"]
+
+
+gui:
+  window:
+    default_width: 1300
+    default_height: 850
+    min_width: 1150
+    min_height: 750
+  layout:
+    width:
+      left: 0.75
+      log: 0.25
+    height_left:
+      download: 0.25
+      profiles: 0.75
+  grid:
+    min_columns: 1
+    thumb_width: 240
+    thumb_height: 135
+    tile_padding: 40
+  grid_presets:
+    small:
+      min_columns: 2
+      tile_padding: 32
+      vertical:
+        thumb_width: 180
+        thumb_height: 320
+      horizontal:
+        thumb_width: 180
+        thumb_height: 101
+    medium:
+      min_columns: 1
+      tile_padding: 40
+      vertical:
+        thumb_width: 240
+        thumb_height: 400
+      horizontal:
+        thumb_width: 240
+        thumb_height: 135
+    large:
+      min_columns: 1
+      tile_padding: 48
+      vertical:
+        thumb_width: 320
+        thumb_height: 540
+      horizontal:
+        thumb_width: 320
+        thumb_height: 180
+  platform_aspect:
+    www.tiktok.com: vertical
+    tiktok.com: vertical
+    m.tiktok.com: vertical
+    www.youtube.com: horizontal
+    youtube.com: horizontal
+    m.youtube.com: horizontal
+    youtu.be: horizontal
+  preview:
+    max_rows: 1
+  sections:
+    min_heights:
+      download: 150
+      profiles: 250
+  log_panel_min_width: 260
+cli:
+  spinner_chars:
+  - '|'
+  - /
+  - '-'
+  - \
+
+
+
+auth_old:
+  DOMAIN_SITE_MAP:
+    "youtube.com": "youtube"
+    "youtu.be": "youtube"
+    "www.youtube.com": "youtube"
+    "tiktok.com": "tiktok"
+    "www.tiktok.com": "tiktok"
+    "m.tiktok.com": "tiktok"
+
+  SITE_COOKIE_FILES:
+    youtube: "cookies_youtube.txt"
+    tiktok: "cookies_tiktok.txt"
+
+  # Which browser to read cookies from: "all", "chrome", "firefox", "edge", ...
+  cookie_browser: "all"

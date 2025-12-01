@@ -1,0 +1,7 @@
+yt-dlp>=2023.03.04          # core downloading library
+PyQt6>=6.4.0                # GUI framework
+PyQt6-WebEngine             # to display web content in the GUI    
+browser-cookie3>=0.19.1     # to fetch cookies from browsers
+pyyaml>=6.0                 # to load the config 
+pyinstaller                 # to build the app 
+winregistry                 # to get default browser on Windows

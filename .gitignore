@@ -1,0 +1,79 @@
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtualenv / env folders
+.venv/
+venv/
+env/
+ENV/
+\.env
+
+# Packaging / build
+build/
+dist/
+*.egg-info/
+pip-wheel-metadata/
+*.whl
+*.spec
+
+# PyInstaller
+localpycs/
+
+# Test / coverage
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Logs
+logs/
+*.log
+
+# IDEs and editors
+.vscode/
+.idea/
+*.sublime-workspace
+*.sublime-project
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# User-specific config / local overrides
+config_local.yaml
+config.*.local
+*.local
+
+# OS generated files
+Icon
+
+# Video and media files 
+*.mp4
+*.mkv
+*.webm
+*.flv
+*.ts
+*.mov
+*.avi
+*.m4v
+*.mpg
+
+# Metadata & thumbnails created by the tool (often created in download_root)
+_root_metadata.json
+*_metadata.json
+thumbnails/
+thumbnails/*
+
+# Auth / cookie files
+auth/
+cookies_*.txt
+*.cookie
+*.cookies
+
+# Misc
+__pycache__/
+*.pyc
+
