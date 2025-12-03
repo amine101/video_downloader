@@ -23,16 +23,18 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QComboBox,
     QGraphicsOpacityEffect,
+    QTabWidget,
+    QInputDialog,
 )
-from PyQt6.QtGui import QPixmap, QAction, QGuiApplication
+from PyQt6.QtGui import QPixmap, QAction, QGuiApplication, QActionGroup
 from PyQt6.QtCore import Qt, QObject, pyqtSignal, QThread
 
 from core.downloader import VideoDownloader
 from core.metadata_manager import MetadataManager
 from core.utils import open_folder, open_path, ensure_dir
-from core.config import load_config, set_download_root, CONFIG_PATH, save_config
+from core.config import load_config, set_download_root, CONFIG_PATH, save_config, set_default_theme
 from interfaces.grid_manager import GridManager
-from interfaces.auth_dialogs import LoginManagerDialog 
+from interfaces.auth_dialogs import LoginManagerDialog
 
 
 APP_CONFIG = load_config()
@@ -133,12 +135,12 @@ class DownloadWorker(QObject):
         self.downloader = downloader
         self.url = url
         self._cancel_requested = False
+
     def cancel(self):
         """Request cancellation of the running job."""
         self._cancel_requested = True
         # tell the downloader to stop ASAP
         self.downloader.request_cancel()
-
 
     def _progress_cb(self, stage, current, total, message):
         self.progress.emit(stage, current, total, message)
@@ -195,7 +197,17 @@ class ProfileSectionWidget(QFrame):
     One profile section in the grid.
     """
 
-    def __init__(self, main_window, profile_name, meta, videos, expanded=False, orientation="horizontal", parent=None):
+    def __init__(
+        self,
+        main_window,
+        profile_name,
+        meta,
+        videos,
+        expanded=False,
+        orientation="horizontal",
+        collection=None,
+        parent=None,
+    ):
         super(ProfileSectionWidget, self).__init__(parent)
         self.main_window = main_window
         self.profile_name = profile_name
@@ -203,6 +215,12 @@ class ProfileSectionWidget(QFrame):
         self.videos = videos
         self.expanded = bool(expanded)
         self.orientation = orientation
+
+        self.collection = (
+            collection
+            or self.meta.get("collection")
+            or getattr(self.main_window.meta_mgr, "default_collection", "default")
+        )
 
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self._init_ui()
@@ -222,6 +240,16 @@ class ProfileSectionWidget(QFrame):
 
         self.count_label = QLabel(f"{count} videos")
 
+        # download status label (centered)
+        self.status_label = QLabel("")
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        # collection label + button
+        self.collection_label = QLabel(f"Collection: {self.collection}")
+        self.collection_button = QPushButton("Change")
+        self.collection_button.setFixedWidth(80)
+        self.collection_button.clicked.connect(self.change_collection_clicked)
+
         self.update_button = QPushButton("Update")
         self.update_button.setFixedWidth(80)
         self.update_button.clicked.connect(self.update_profile_clicked)
@@ -234,9 +262,14 @@ class ProfileSectionWidget(QFrame):
         self.toggle_button.setFixedWidth(90)
         self.toggle_button.clicked.connect(self.toggle_expanded)
 
+        # Left: title; center: status; right: count + buttons
         header_layout.addWidget(title_label)
         header_layout.addStretch(1)
+        header_layout.addWidget(self.status_label)
+        header_layout.addStretch(1)
         header_layout.addWidget(self.count_label)
+        header_layout.addWidget(self.collection_label)
+        header_layout.addWidget(self.collection_button)
         header_layout.addWidget(self.update_button)
         header_layout.addWidget(self.move_button)
         header_layout.addWidget(self.toggle_button)
@@ -316,6 +349,35 @@ class ProfileSectionWidget(QFrame):
 
     def update_profile_clicked(self):
         self.main_window.update_profile_via_profile(self.profile_name)
+
+    def change_collection_clicked(self):
+        """
+        Delegate to main window logic that knows about all collections.
+        """
+        self.main_window.change_profile_collection(self.profile_name)
+
+    def update_collection_label(self, new_collection):
+        self.collection = new_collection
+        self.collection_label.setText(f"Collection: {self.collection}")
+
+    def set_download_status(self, status):
+        """
+        status: 'queued', 'updating', or None/''.
+        Both queued and updating are shown in yellow, different text.
+        """
+        if status == "queued":
+            self.status_label.setText("Queued")
+            self.status_label.setStyleSheet(
+                "color: #FFC107; font-weight: bold; font-size: 11pt;"
+            )
+        elif status == "updating":
+            self.status_label.setText("Updating")
+            self.status_label.setStyleSheet(
+                "color: #FFC107; font-weight: bold; font-size: 11pt;"
+            )
+        else:
+            self.status_label.setText("")
+            self.status_label.setStyleSheet("")
 
 
 class ThumbnailWidget(QWidget):
@@ -448,9 +510,13 @@ class MainWindow(QMainWindow):
         self.downloader = VideoDownloader(self.download_root)
         self.meta_mgr = MetadataManager(self.download_root)
         self.current_url = ""
+        self.current_profile_name = None
 
         # profile_name -> expanded flag
         self.profile_expanded = {}
+
+        # profile_name -> status: 'queued', 'updating'
+        self.profile_download_status = {}
 
         # grid manager
         self.grid_manager = GridManager(APP_CONFIG)
@@ -466,9 +532,36 @@ class MainWindow(QMainWindow):
 
         self.current_job_cancelled = False
 
+        # queued downloads: list of (url, profile_name or None)
+        self.download_queue = []
+
+        # tabs + layouts for profiles
+        self.profiles_tab = None
+        self.all_profiles_layout = None
+        self.collections_layout = None
+
+        # ---------- theming from config ----------
+        gui_cfg = APP_CONFIG.get("gui", {})
+        self.themes_cfg = gui_cfg.get("themes", {}) or {}
+        if not self.themes_cfg:
+            self.themes_cfg = {
+                "light": {
+                    "label": "Light",
+                    "stylesheet": "",
+                    "use_system_palette": True,
+                }
+            }
+
+        # use the last saved theme; fall back if missing/invalid
+        self.current_theme = gui_cfg.get("default_theme", "light")
+        if self.current_theme not in self.themes_cfg:
+            self.current_theme = list(self.themes_cfg.keys())[0]
+
+        self.theme_actions = {}
+
         self.setWindowTitle("VideoDownloader (TikTok / YouTube / etc.)")
 
-        win_cfg = APP_CONFIG.get("gui", {}).get("window", {})
+        win_cfg = gui_cfg.get("window", {})
         default_w = win_cfg.get("default_width", 1300)
         default_h = win_cfg.get("default_height", 850)
         min_w = win_cfg.get("min_width", 1150)
@@ -482,6 +575,11 @@ class MainWindow(QMainWindow):
 
         # GUI layout
         self._init_ui()
+
+        # after UI is ready, apply preferred theme
+        if self.current_theme in self.theme_actions:
+            self.theme_actions[self.current_theme].setChecked(True)
+        self.apply_theme(self.current_theme)
 
     # ---------- Menu ----------
 
@@ -500,8 +598,60 @@ class MainWindow(QMainWindow):
         manage_logins_action.triggered.connect(self.open_login_manager)
         login_menu.addAction(manage_logins_action)
 
-        # View menu (placeholder for future view options if needed)
+        # View menu
         self.view_menu = menu_bar.addMenu("View")
+
+        # Theme submenu: built dynamically from config
+        theme_menu = self.view_menu.addMenu("Theme")
+        theme_group = QActionGroup(self)
+        theme_group.setExclusive(True)
+
+        for key, cfg in self.themes_cfg.items():
+            label = cfg.get("label", key.title())
+            action = QAction(label, self, checkable=True)
+            theme_group.addAction(action)
+            theme_menu.addAction(action)
+            self.theme_actions[key] = action
+
+            # capture key in default arg to avoid late binding
+            action.triggered.connect(
+                lambda checked, k=key: self.apply_theme(k) if checked else None
+            )
+
+    def apply_theme(self, theme_key: str):
+        """
+        Switch between themes defined in config.yaml (gui.themes)
+        and persist the chosen theme as the user's preferred theme.
+        """
+        app = QApplication.instance()
+        if app is None:
+            return
+
+        theme_cfg = self.themes_cfg.get(theme_key)
+        if theme_cfg is None:
+            # fallback: no stylesheet, system palette
+            app.setStyleSheet("")
+            app.setPalette(app.style().standardPalette())
+            self.current_theme = theme_key
+        else:
+            stylesheet = theme_cfg.get("stylesheet", "") or ""
+            use_system_palette = theme_cfg.get("use_system_palette", True)
+
+            if use_system_palette:
+                app.setPalette(app.style().standardPalette())
+
+            app.setStyleSheet(stylesheet)
+            self.current_theme = theme_key
+
+        # keep menu actions in sync
+        for key, action in self.theme_actions.items():
+            action.setChecked(key == theme_key)
+
+        # persist to config so next run opens with this theme
+        set_default_theme(theme_key)
+
+        if hasattr(self, "log_text"):
+            self.append_log(f"Theme switched to '{theme_key}'.")
 
 
     def open_login_manager(self):
@@ -608,7 +758,6 @@ class MainWindow(QMainWindow):
         btn_row.addWidget(self.exit_button)
         dl_layout.addLayout(btn_row)
 
-
         # -------------------------------------------------
         # embedded download status bar in main window
         # -------------------------------------------------
@@ -651,14 +800,34 @@ class MainWindow(QMainWindow):
         header_row.addWidget(self.grid_mode_combo)
         grid_layout_outer.addLayout(header_row)
 
-        self.scroll_area = QScrollArea()
-        self.scroll_area.setWidgetResizable(True)
-        self.grid_container = QWidget()
-        self.grid_layout = QVBoxLayout()
-        self.grid_layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.grid_container.setLayout(self.grid_layout)
-        self.scroll_area.setWidget(self.grid_container)
-        grid_layout_outer.addWidget(self.scroll_area)
+        # --- Tabs for views: All Profiles vs Collections ---
+        self.profiles_tab = QTabWidget()
+
+        # All Profiles tab (flat list)
+        self.all_scroll = QScrollArea()
+        self.all_scroll.setWidgetResizable(True)
+        self.all_container = QWidget()
+        self.all_profiles_layout = QVBoxLayout()
+        self.all_profiles_layout.setAlignment(
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
+        )
+        self.all_container.setLayout(self.all_profiles_layout)
+        self.all_scroll.setWidget(self.all_container)
+        self.profiles_tab.addTab(self.all_scroll, "All Profiles")
+
+        # Collections tab
+        self.collections_scroll = QScrollArea()
+        self.collections_scroll.setWidgetResizable(True)
+        self.collections_container = QWidget()
+        self.collections_layout = QVBoxLayout()
+        self.collections_layout.setAlignment(
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
+        )
+        self.collections_container.setLayout(self.collections_layout)
+        self.collections_scroll.setWidget(self.collections_container)
+        self.profiles_tab.addTab(self.collections_scroll, "Collections")
+
+        grid_layout_outer.addWidget(self.profiles_tab)
 
         self.grid_section = CollapsibleSection("Profiles & Videos", grid_content)
 
@@ -728,42 +897,76 @@ class MainWindow(QMainWindow):
         self.log_text.setTextCursor(cursor)
         self.log_text.ensureCursorVisible()
 
-    def set_controls(self, enable: bool):
+    def set_controls(self, allow_root_change: bool):
         """
-        Control only the widgets that can start a new download or
-        change the download root in the middle of one.
+        Control only the widgets that can change the download root mid-job.
 
-        Navigation, grid expansion, reloads, etc. stay enabled.
+        - Download button stays enabled so user can queue more jobs.
+        - Navigation, grid, etc. stay enabled.
         """
-        # Main "Download" button at the top
-        self.refresh_button.setEnabled(enable)
-        # Changing the root while a download is running is risky, so keep this disabled during a job:
-        self.browse_button.setEnabled( enable)
+        self.browse_button.setEnabled(allow_root_change)
+        self.cancel_button.setEnabled(not allow_root_change and self.worker is not None)
 
-        # i.e., when enable == False
-        self.cancel_button.setEnabled(not enable and self.worker is not None)
+    # ---------- download helpers & queue ----------
 
-        # Leave these ALONE so the user can still navigate / view / layout:
-        # - self.reload_button
-        # - self.url_edit
-        # - self.download_section.toggle_button
-        # - self.grid_section.toggle_button
-        # - self.grid_mode_combo
+    def _set_profile_status(self, profile_name, status):
+        """
+        status: 'queued', 'updating', or None.
+        """
+        if status:
+            self.profile_download_status[profile_name] = status
+        else:
+            self.profile_download_status.pop(profile_name, None)
+        self.update_profile_status_views()
 
+    def enqueue_download(self, url, profile_name=None):
+        """
+        Queue a new download. If no job is running, start immediately.
+        Otherwise append to the queue.
+        """
+        if not url:
+            return
+        url = url.strip()
+        if not url:
+            return
 
-    # ---------- download helpers ----------
+        if self.worker_thread is None:
+            # starting a new run: reset queue and start immediately
+            self.download_queue = []
+            self._start_download(url, profile_name=profile_name)
+        else:
+            self.download_queue.append((url, profile_name))
+            if profile_name:
+                self._set_profile_status(profile_name, "queued")
+                self.append_log(
+                    f"Queued download/update for profile '{profile_name}' ({url}). "
+                    f"Queue length: {len(self.download_queue)}"
+                )
+            else:
+                self.append_log(
+                    f"Queued download for {url}. "
+                    f"Queue length: {len(self.download_queue)}"
+                )
 
     def _start_download(self, url, profile_name=None):
+        # ensure we don't accidentally start a second worker in parallel
         if self.worker_thread is not None:
-            QMessageBox.information(
-                self,
-                "Download in progress",
-                "Another download/update is already running.",
+            self.append_log(
+                "Internal warning: tried to start a download while one is running."
             )
             return
 
-        self.set_controls(enable=False) # disable controls during download
+        # On the first job of a run, disable root-change controls.
+        self.set_controls(allow_root_change=False)
+
         self.current_url = url
+        self.current_profile_name = profile_name
+        self.current_job_cancelled = False
+
+        # current profile is now active "updating"
+        if profile_name:
+            self._set_profile_status(profile_name, "updating")
+
         if profile_name:
             self.append_log(
                 f"Starting download/update for profile '{profile_name}' ({url})"
@@ -771,16 +974,12 @@ class MainWindow(QMainWindow):
         else:
             self.append_log(f"Starting download/update for: {url}")
 
-
         # embedded progress
-        # -------------------------------------------------
-        # initial state: "preparing"
         self.download_status_label.setText("Preparing download...")
         # busy/indeterminate: range 0,0
         self.download_progress_bar.setRange(0, 0)
         self.download_status_widget.show()
         QApplication.processEvents()
-        # -------------------------------------------------
 
         self.worker_thread = QThread()
         self.worker = DownloadWorker(self.downloader, self.current_url)
@@ -795,7 +994,7 @@ class MainWindow(QMainWindow):
         self.worker_thread.finished.connect(self.worker.deleteLater)
         self.worker_thread.finished.connect(self._clear_worker_thread)
 
-       # ensure cancel button reflects running state
+        # ensure cancel button reflects running state
         self.cancel_button.setEnabled(True)
 
         self.worker_thread.start()
@@ -815,8 +1014,17 @@ class MainWindow(QMainWindow):
         # ask worker + downloader to cancel cooperatively
         self.worker.cancel()
 
-        self.cancel_button.setEnabled(False)
+        # clear queued tasks (but keep "updating" label on current profile)
+        if self.download_queue:
+            self.append_log(
+                f"Clearing download queue ({len(self.download_queue)} queued tasks)."
+            )
+            self.download_queue.clear()
+            for pname, status in list(self.profile_download_status.items()):
+                if status == "queued":
+                    self._set_profile_status(pname, None)
 
+        self.cancel_button.setEnabled(False)
 
     def select_folder_clicked(self):
         folder = QFileDialog.getExistingDirectory(
@@ -861,7 +1069,7 @@ class MainWindow(QMainWindow):
         if not url:
             QMessageBox.warning(self, "Missing URL", "Please enter a source URL.")
             return
-        self._start_download(url)
+        self.enqueue_download(url)
 
     def update_profile_via_profile(self, profile_name):
         meta = self.meta_mgr.load_profile(profile_name)
@@ -874,22 +1082,35 @@ class MainWindow(QMainWindow):
             return
         url = urls[0]
         self.url_edit.setText(url)
-        # refresh_user() already does: new videos, missing local files,
-        # and source-deleted detection via downloader logic
-        self._start_download(url, profile_name=profile_name)
+        self.enqueue_download(url, profile_name=profile_name)
 
     def _clear_worker_thread(self):
+        """
+        Called when the worker thread is fully finished.
+        Decide whether to advance the queue or re-enable controls.
+        """
         self.worker_thread.deleteLater()
         self.worker_thread = None
         self.worker = None
+
         # Once thread is gone, ensure cancel is disabled
         self.cancel_button.setEnabled(False)
 
-    def on_worker_progress(self, stage, current, total, message):
+        # If there are queued tasks, start the next one automatically
+        if self.download_queue:
+            next_url, next_profile = self.download_queue.pop(0)
+            self._start_download(next_url, profile_name=next_profile)
+        else:
+            # queue empty: allow root change again
+            self.set_controls(allow_root_change=True)
+            self.current_url = ""
+            self.current_profile_name = None
 
-        # -------------------------------------------------
-        # update embedded status bar 
-        # -------------------------------------------------
+    def on_worker_progress(self, stage, current, total, message):
+        """
+        Update progress bar & label, but avoid heavy grid rebuilds here
+        to keep scrolling/layout stable.
+        """
         if self.download_status_widget is not None:
             # Friendly fallbacks if message is empty
             if not message:
@@ -910,18 +1131,12 @@ class MainWindow(QMainWindow):
             if stage == "download" and total:
                 # determinate progress
                 self.download_progress_bar.setRange(0, total)
-                # clamp a bit just in case
                 self.download_progress_bar.setValue(max(0, min(current, total)))
             else:
                 # unknown total => indeterminate / busy
                 self.download_progress_bar.setRange(0, 0)
-        # -------------------------------------------------
 
-
-        if stage in ("fetch", "prepare_download", "finalize") or (
-            stage == "download" and current % 5 == 0
-        ):
-            self.rebuild_grid()
+        # keep UI responsive
         QApplication.processEvents()
 
     def on_worker_log(self, msg):
@@ -939,38 +1154,207 @@ class MainWindow(QMainWindow):
             self.download_status_label.setText("")
         # -------------------------------------------------
 
-        self.set_controls(enable=True) # re-enable controls
-        self.append_log(
-            f"Download complete for {self.current_url}: {downloaded} new, {total} total."
-        )
-        QMessageBox.information(
-            self,
-            "Download complete",
-            f"Newly downloaded: {downloaded}\nTotal known videos: {total}",
-        )
+        # clear "updating" status for current profile
+        if self.current_profile_name:
+            self._set_profile_status(self.current_profile_name, None)
+
+        # Build a message suitable for logs + status bar (self-disappearing)
+        if self.current_job_cancelled:
+            msg = f"Download cancelled for {self.current_url}."
+            self.current_job_cancelled = False
+        else:
+            if self.current_profile_name:
+                msg = (
+                    f"Download complete for profile '{self.current_profile_name}' "
+                    f"({self.current_url}): {downloaded} new, {total} total."
+                )
+            else:
+                msg = (
+                    f"Download complete for {self.current_url}: "
+                    f"{downloaded} new, {total} total."
+                )
+
+        self.append_log(msg)
+        # Self-disappearing notification in the status bar (no popup)
+        self.statusBar().showMessage(msg, 5000)  # 5 seconds
+
+        # Rebuild grid once per completed job, but keep scroll position stable
         self.rebuild_grid()
+
+        # Do NOT start next job here; this is handled in _clear_worker_thread
+        # after the QThread is fully closed.
 
     def reload_clicked(self):
         self.append_log("Reloading profiles and videos grid.")
         self.rebuild_grid()
 
+    # ---------- collections helpers ----------
+
+    def get_existing_collections(self):
+        """
+        Compute the set of collections from current profiles.
+
+        Uses MetadataManager.get_profile_collection() so root + profile metadata
+        stay in sync.
+        """
+        profiles = self.meta_mgr.get_profiles()
+        collections = set()
+        for p in profiles:
+            pname = p["profile_name"]
+            try:
+                coll = self.meta_mgr.get_profile_collection(pname)
+            except Exception:
+                coll = getattr(self.meta_mgr, "default_collection", "default")
+            if coll:
+                collections.add(coll)
+        return sorted(collections)
+
+    def change_profile_collection(self, profile_name):
+        """
+        Let the user set the collection of a profile:
+        - choose an existing collection
+        - or create a new one
+        """
+        try:
+            current_collection = self.meta_mgr.get_profile_collection(profile_name)
+        except Exception:
+            current_collection = getattr(self.meta_mgr, "default_collection", "default")
+
+        all_collections = self.get_existing_collections()
+        if current_collection not in all_collections:
+            all_collections.append(current_collection)
+
+        all_collections = sorted(set(all_collections))
+
+        # add a "create new" sentinel entry
+        create_label = "<Create new collection...>"
+        items = list(all_collections)
+        items.append(create_label)
+
+        # default index = current collection if possible
+        try:
+            idx = items.index(current_collection)
+        except ValueError:
+            idx = 0
+
+        choice, ok = QInputDialog.getItem(
+            self,
+            "Set Profile Collection",
+            f"Profile '{profile_name}'\nSelect a collection, or choose '{create_label}' to create one:",
+            items,
+            idx,
+            False,
+        )
+        if not ok:
+            return
+
+        if choice == create_label:
+            new_name, ok2 = QInputDialog.getText(
+                self,
+                "Create Collection",
+                "Enter new collection name:",
+            )
+            if not ok2:
+                return
+            collection = new_name.strip()
+            if not collection:
+                QMessageBox.warning(
+                    self,
+                    "Invalid name",
+                    "Collection name cannot be empty.",
+                )
+                return
+        else:
+            collection = choice
+
+        # apply change via metadata manager
+        self.meta_mgr.set_profile_collection(profile_name, collection)
+        self.append_log(
+            f"Profile '{profile_name}' assigned to collection '{collection}'."
+        )
+
+        # rebuild so both "All Profiles" and "Collections" views stay in sync
+        self.rebuild_grid()
+
     # ---------- grid management ----------
 
     def clear_grid(self):
-        while self.grid_layout.count():
-            item = self.grid_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.setParent(None)
+        """
+        Clear both 'All Profiles' view and 'Collections' view.
+        """
+        if self.all_profiles_layout is not None:
+            while self.all_profiles_layout.count():
+                item = self.all_profiles_layout.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.setParent(None)
+
+        if self.collections_layout is not None:
+            while self.collections_layout.count():
+                item = self.collections_layout.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.setParent(None)
+
+    def update_profile_status_views(self):
+        """
+        Apply queued/updating visual changes without rebuilding the grid
+        (to keep scroll position stable).
+        """
+
+        def _update_layout(layout):
+            if layout is None:
+                return
+            for i in range(layout.count()):
+                item = layout.itemAt(i)
+                if item is None:
+                    continue
+                w = item.widget()
+                if isinstance(w, ProfileSectionWidget):
+                    pname = w.profile_name
+                    status = self.profile_download_status.get(pname)
+                    w.set_download_status(status)
+                elif isinstance(w, CollapsibleSection):
+                    inner = w.content_widget
+                    if inner is None:
+                        continue
+                    inner_layout = inner.layout()
+                    if inner_layout is None:
+                        continue
+                    for j in range(inner_layout.count()):
+                        sub_item = inner_layout.itemAt(j)
+                        if sub_item is None:
+                            continue
+                        iw = sub_item.widget()
+                        if isinstance(iw, ProfileSectionWidget):
+                            pname = iw.profile_name
+                            status = self.profile_download_status.get(pname)
+                            iw.set_download_status(status)
+
+        _update_layout(self.all_profiles_layout)
+        _update_layout(self.collections_layout)
 
     def rebuild_grid(self):
+        # capture scroll positions to keep refresh seamless
+        all_scroll_pos = self.all_scroll.verticalScrollBar().value()
+        coll_scroll_pos = self.collections_scroll.verticalScrollBar().value()
+
         self.clear_grid()
 
         profiles = self.meta_mgr.get_profiles()
         if not profiles:
-            msg = QLabel("No profiles found yet. Download something first.")
-            self.grid_layout.addWidget(msg)
+            msg1 = QLabel("No profiles found yet. Download something first.")
+            self.all_profiles_layout.addWidget(msg1)
+            msg2 = QLabel("No collections yet. Download something first.")
+            self.collections_layout.addWidget(msg2)
+
+            # restore scrollbars (will be 0 anyway)
+            self.all_scroll.verticalScrollBar().setValue(all_scroll_pos)
+            self.collections_scroll.verticalScrollBar().setValue(coll_scroll_pos)
             return
+
+        # -------- All Profiles view (flat, old behavior) --------
+        collection_to_profiles = {}
 
         for p in profiles:
             profile_name = p["profile_name"]
@@ -980,6 +1364,15 @@ class MainWindow(QMainWindow):
                 profile_name, meta, videos
             )
             expanded = self.profile_expanded.get(profile_name, False)
+
+            # authoritative collection
+            try:
+                collection = self.meta_mgr.get_profile_collection(profile_name)
+            except Exception:
+                collection = meta.get("collection") or getattr(
+                    self.meta_mgr, "default_collection", "default"
+                )
+
             section = ProfileSectionWidget(
                 self,
                 profile_name,
@@ -987,10 +1380,53 @@ class MainWindow(QMainWindow):
                 videos,
                 expanded=expanded,
                 orientation=orientation,
+                collection=collection,
             )
-            self.grid_layout.addWidget(section)
+            self.all_profiles_layout.addWidget(section)
 
-        self.grid_layout.addStretch(1)
+            collection_to_profiles.setdefault(collection, []).append(
+                (profile_name, meta, videos, orientation, expanded)
+            )
+
+        self.all_profiles_layout.addStretch(1)
+
+        # -------- Collections view (folder-like) --------
+        # Each collection is a collapsible section with the profiles inside
+        for collection_name in sorted(collection_to_profiles.keys()):
+            inner_widget = QWidget()
+            inner_layout = QVBoxLayout()
+            inner_layout.setAlignment(
+                Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
+            )
+            inner_widget.setLayout(inner_layout)
+
+            plist = collection_to_profiles[collection_name]
+            for profile_name, meta, videos, orientation, expanded in plist:
+                section = ProfileSectionWidget(
+                    self,
+                    profile_name,
+                    meta,
+                    videos,
+                    expanded=expanded,
+                    orientation=orientation,
+                    collection=collection_name,
+                )
+                inner_layout.addWidget(section)
+
+            inner_layout.addStretch(1)
+
+            title = f"📁 {collection_name} ({len(plist)} profiles)"
+            coll_section = CollapsibleSection(title, inner_widget)
+            self.collections_layout.addWidget(coll_section)
+
+        self.collections_layout.addStretch(1)
+
+        # re-apply queued/updating status labels without disturbing layout
+        self.update_profile_status_views()
+
+        # restore scrollbars
+        self.all_scroll.verticalScrollBar().setValue(all_scroll_pos)
+        self.collections_scroll.verticalScrollBar().setValue(coll_scroll_pos)
 
     def resizeEvent(self, event):
         super(MainWindow, self).resizeEvent(event)
@@ -1070,7 +1506,7 @@ class MainWindow(QMainWindow):
         menu.addAction(act_copy)
 
         creation_time = info.get("creation_time") or ""
-        deleted_from_source =    info.get("deleted_remote", False)
+        deleted_from_source = info.get("deleted_remote", False)
 
         thumb_widget = ThumbnailWidget(
             raw_pixmap,

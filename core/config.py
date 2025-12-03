@@ -1,3 +1,5 @@
+# core/config.py
+
 import os
 import sys
 import yaml
@@ -127,6 +129,60 @@ DEFAULT_CONFIG = {
             },
         },
         "log_panel_min_width": 260,
+
+        # Theme definitions & default theme key
+        "themes": {
+            "light": {
+                "label": "Light",
+                "stylesheet": """
+QMenu {
+    background-color: #FFFFFF;
+    color: #000000;
+}
+QMenu::item:selected {
+    background-color: #E5E5E5;
+}
+""",
+                "use_system_palette": True,
+            },
+            "dark": {
+                "label": "Dark",
+                "stylesheet": """
+QWidget {
+    background-color: #232629;
+    color: #F0F0F0;
+}
+QLineEdit, QPlainTextEdit, QComboBox, QTextEdit, QTreeView, QTableView, QListView {
+    background-color: #2E3338;
+    color: #F0F0F0;
+    border: 1px solid #444;
+}
+QPushButton {
+    background-color: #444A50;
+    border: 1px solid #555;
+    padding: 3px 8px;
+}
+QPushButton:hover {
+    background-color: #4F5660;
+}
+QToolButton {
+    background-color: transparent;
+}
+QMenu {
+    background-color: #2E3338;
+    color: #F0F0F0;
+}
+QMenu::item:selected {
+    background-color: #444A50;
+}
+QScrollArea {
+    background-color: #232629;
+}
+""",
+                "use_system_palette": False,
+            },
+        },
+        "default_theme": "light",
     },
     "cli": {
         "spinner_chars": ["|", "/", "-", "\\"],
@@ -167,11 +223,6 @@ def _merge(dst, src):
 def load_config():
     """
     Load configuration, merging user config (if present) into DEFAULT_CONFIG.
-
-    Debug output:
-    - config path
-    - whether config file existed
-    - whether we used defaults only or merged.
     """
     global _config
 
@@ -212,9 +263,6 @@ def load_config():
 def save_config():
     """
     Save current configuration to CONFIG_PATH.
-
-    Debug output:
-    - config path used for saving.
     """
     cfg = load_config()
     logger.debug("Saving configuration to %s", CONFIG_PATH)
@@ -232,6 +280,18 @@ def set_download_root(path):
     logger.debug("Updating download_root to %s (config path: %s)", new_root, CONFIG_PATH)
     cfg["paths"]["download_root"] = new_root
     cfg["paths"]["ask_download_root_on_start"] = False
+    save_config()
+
+
+def set_default_theme(theme_key: str):
+    """
+    Persist the last used theme key in the config, so the app
+    can restore it next time.
+    """
+    cfg = load_config()
+    gui_cfg = cfg.setdefault("gui", {})
+    gui_cfg["default_theme"] = theme_key
+    logger.debug("Setting default_theme to '%s' in config.", theme_key)
     save_config()
 
 

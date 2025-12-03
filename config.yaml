@@ -3,21 +3,6 @@ paths:
   ask_download_root_on_start: false
   root_metadata_filename: _root_metadata.json
   profile_metadata_filename: _metadata.json
-
-auth:
-  cookie_dir: 
-  validity_days: 30
-  sites:
-    tiktok:
-      name: "TikTok"
-      login_url: "https://www.tiktok.com/login"
-      domains: [".tiktok.com"]
-    youtube:
-      name: "YouTube"
-      login_url: "https://accounts.google.com/ServiceLogin?service=youtube"
-      domains: [".youtube.com"]
-
-
 gui:
   window:
     default_width: 1300
@@ -79,27 +64,43 @@ gui:
       download: 150
       profiles: 250
   log_panel_min_width: 260
+  themes:
+    light:
+      label: Light
+      stylesheet: "\nQMenu {\n    background-color: #FFFFFF;\n    color: #000000;\n\
+        }\nQMenu::item:selected {\n    background-color: #E5E5E5;\n}\n"
+      use_system_palette: true
+    dark:
+      label: Dark
+      stylesheet: "\nQWidget {\n    background-color: #232629;\n    color: #F0F0F0;\n\
+        }\nQLineEdit, QPlainTextEdit, QComboBox, QTextEdit, QTreeView, QTableView,\
+        \ QListView {\n    background-color: #2E3338;\n    color: #F0F0F0;\n    border:\
+        \ 1px solid #444;\n}\nQPushButton {\n    background-color: #444A50;\n    border:\
+        \ 1px solid #555;\n    padding: 3px 8px;\n}\nQPushButton:hover {\n    background-color:\
+        \ #4F5660;\n}\nQToolButton {\n    background-color: transparent;\n}\nQMenu\
+        \ {\n    background-color: #2E3338;\n    color: #F0F0F0;\n}\nQMenu::item:selected\
+        \ {\n    background-color: #444A50;\n}\nQScrollArea {\n    background-color:\
+        \ #232629;\n}\n"
+      use_system_palette: false
+  default_theme: dark
 cli:
   spinner_chars:
   - '|'
   - /
   - '-'
   - \
-
-
-
-auth_old:
-  DOMAIN_SITE_MAP:
-    "youtube.com": "youtube"
-    "youtu.be": "youtube"
-    "www.youtube.com": "youtube"
-    "tiktok.com": "tiktok"
-    "www.tiktok.com": "tiktok"
-    "m.tiktok.com": "tiktok"
-
-  SITE_COOKIE_FILES:
-    youtube: "cookies_youtube.txt"
-    tiktok: "cookies_tiktok.txt"
-
-  # Which browser to read cookies from: "all", "chrome", "firefox", "edge", ...
-  cookie_browser: "all"
+auth:
+  cookie_dir: 
+  validity_days: 30
+  sites:
+    tiktok:
+      name: TikTok
+      login_url: https://www.tiktok.com/login
+      domains:
+      - .tiktok.com
+    youtube:
+      name: YouTube
+      login_url: https://accounts.google.com/ServiceLogin?service=youtube
+      domains:
+      - .youtube.com
+      - .youtu.be
