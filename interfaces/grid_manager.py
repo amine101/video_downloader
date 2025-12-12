@@ -1,3 +1,5 @@
+#interfaces\grid_manager.py
+
 import os
 
 from PyQt6.QtGui import QPixmap

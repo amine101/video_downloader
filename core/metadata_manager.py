@@ -1,3 +1,4 @@
+#core\metadata_manager.py
 import os
 import json
 import shutil

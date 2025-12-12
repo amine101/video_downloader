@@ -45,31 +45,10 @@ python main.py --cli list --url https://www.youtube.com/@exampleuser
 
 ---
 
-## Build (generate a distributable executable) 🛠️
 
-This project uses PyInstaller and build helper scripts under `scripts/` to produce executables. The default build target and application name is `VideoDownloader`.
+### Player Application
 
-Common build options (see `scripts/build_exe.sh` / `scripts/build_exe.bat`):
 
-- `--check-deps` : Verify required packages are installed
-- `--install-deps`: Attempt to install missing packages before building
-- `--onefile`: Build as a single-file executable
-- `--no-onefile`: Build in directory mode
-- `--windowed`: No console window (for GUI builds)
-- `--console`: Console window (for CLI / debug builds)
-- `--distpath` : Override the output path
-
-Examples:
-
-```bash
-./scripts/build_exe.sh --onefile --windowed --check-deps
-# or
-scripts/build_exe.bat --onefile --windowed --check-deps
-```
-
-Note: The generated distribution is typically placed under the `build/` and `dist/` directories depending on the PyInstaller options used. If you need the executable to be named exactly `VideoDownloader`, ensure you pass a `--name VideoDownloader` parameter during packaging or use/rename the spec accordingly.
-
----
 
 ## Configuration ⚙️
 
@@ -87,11 +66,16 @@ Key configurable areas:
 
 - `main.py`: Launches GUI by default; pass `--cli` for CLI mode
 - `main_cli.py` / `main_gui.py`: Direct entry points for CLI/GUI
+- `player_appy.py`: Standalone video player application
 - `core/downloader.py`: Main download logic, metadata updates, thumbnail handling
 - `core/metadata_manager.py`: Profile-based metadata handling and atomic writes
 - `core/auth.py`: Cookie-based auth handling
 - `core/config.py`: Configuration loader
+- `core/player_controller.py`: Video player control logic
+- `core/player_metadata_manager.py`: Player-specific metadata management
+- `core/playlist_manager.py`: Playlist management utilities
 - `interfaces/gui_app.py` / `interfaces/cli_app.py`: Frontend interfaces
+- `interfaces/video_player_window.py`: Video player GUI window
 - `scripts/`: Build and helper scripts (e.g., `build_exe.sh`, `build_exe.bat`, `build_exe.py`)
 
 
